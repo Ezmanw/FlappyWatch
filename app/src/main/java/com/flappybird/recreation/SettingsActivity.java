@@ -3,6 +3,7 @@ package com.flappybird.recreation;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BlurMaskFilter;
@@ -25,15 +26,25 @@ import android.graphics.Shader;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.util.TypedValue;
 import android.view.Choreographer;
+import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.TextView;
 import android.widget.Toast;
+
+import androidx.core.widget.NestedScrollView;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
@@ -197,6 +208,122 @@ public class SettingsActivity extends AppCompatActivity {
         initViews();
         loadSettingsFromSource(prefs);
         setupListeners();
+
+        applyWatchUiTweaks();
+    }
+
+    private boolean isWatch() {
+        return (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_WATCH;
+    }
+
+    private boolean isRoundScreen() {
+        try {
+            return getResources().getConfiguration().isScreenRound();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /**
+     * Apply Wear OS friendliness on top of the existing phone-style layout:
+     *  - Round-screen safe insets so the first/last items aren't clipped at the
+     *    top/bottom of a circular screen.
+     *  - Larger touch targets / scaled padding.
+     *  - Rotary encoder ("digital crown" / bezel) -> scroll.
+     *  - Hide the live preview (a phone-only luxury that wastes vertical space).
+     */
+    private void applyWatchUiTweaks() {
+        if (!isWatch()) return;
+
+        NestedScrollView scrollView = findViewById(R.id.settings_scrollview);
+        View settingsContent = findViewById(R.id.settings_content_layout);
+        View header = findViewById(R.id.header_layout);
+        View previewCard = findViewById(R.id.cardview89);
+        View previewLabel = findViewById(R.id.textview628);
+        TextView settingsTitle = findViewById(R.id.tv_settings_title);
+        Button backButton = findViewById(R.id.button_back);
+
+        // Hide the live-preview area: it's just visual noise on a tiny screen.
+        if (previewCard != null) previewCard.setVisibility(View.GONE);
+        if (previewLabel != null) previewLabel.setVisibility(View.GONE);
+
+        // Compact title for the header so it doesn't get clipped on round watches.
+        if (settingsTitle != null) {
+            settingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+            settingsTitle.setText("Settings");
+        }
+        if (backButton != null) {
+            backButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            backButton.setMinHeight(dp(44));
+        }
+        if (header != null) {
+            header.setPadding(dp(8), dp(8), dp(8), dp(8));
+        }
+
+        // Add round-screen safe padding so the first/last list rows are reachable
+        // inside the inscribed square of a circular Wear OS display.
+        if (scrollView != null) {
+            int safe = isRoundScreen()
+                    ? (int) (getResources().getDisplayMetrics().widthPixels * 0.18f)
+                    : dp(16);
+            scrollView.setClipToPadding(false);
+            scrollView.setPadding(dp(4), safe, dp(4), safe);
+            // The whole scroller is the rotary target.
+            scrollView.setFocusable(true);
+            scrollView.setFocusableInTouchMode(true);
+            scrollView.requestFocus();
+            final float scrollFactor;
+            float f = ViewConfiguration.get(this).getScaledVerticalScrollFactor();
+            scrollFactor = f > 0f ? f : 64f;
+            scrollView.setOnGenericMotionListener((v, ev) -> {
+                if (ev.getAction() == MotionEvent.ACTION_SCROLL
+                        && ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+                    float delta = -ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+                    int dy;
+                    if (Math.abs(delta) >= 1.0f) {
+                        // Detent-based bezel: each tick = one card-height jog.
+                        dy = Math.round(delta * dp(48));
+                    } else {
+                        // Continuous high-res crown (Pixel Watch). Convert pixels
+                        // proportionally and amplify slightly so a small turn
+                        // moves a useful amount.
+                        dy = Math.round(delta * scrollFactor * 1.5f);
+                    }
+                    scrollView.scrollBy(0, dy);
+                    v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    return true;
+                }
+                return false;
+            });
+        }
+
+        // Bump touch-target sizing on every Switch and Button so they're easy
+        // to hit on a 400 px wide screen.
+        if (settingsContent instanceof ViewGroup) {
+            enlargeWatchTouchTargets((ViewGroup) settingsContent);
+        }
+    }
+
+    private void enlargeWatchTouchTargets(ViewGroup root) {
+        int minH = dp(44);
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View child = root.getChildAt(i);
+            if (child instanceof Button) {
+                child.setMinimumHeight(minH);
+                ((Button) child).setMinHeight(minH);
+            } else if (child instanceof EditText) {
+                child.setMinimumHeight(minH);
+            } else if (child instanceof CompoundButton) {
+                child.setMinimumHeight(minH);
+            } else if (child instanceof ViewGroup) {
+                enlargeWatchTouchTargets((ViewGroup) child);
+            }
+        }
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density);
     }
 
     private void showDisclaimerDialog() {

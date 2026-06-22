@@ -4,6 +4,7 @@ import android.animation.TimeInterpolator;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BlurMaskFilter;
@@ -33,8 +34,11 @@ import android.os.Vibrator;
 import android.util.Log;
 import android.view.Choreographer;
 import android.view.HapticFeedbackConstants;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
 import androidx.activity.EdgeToEdge;
 import androidx.annotation.Nullable;
@@ -97,6 +101,24 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         if (gameView != null) gameView.pause();
+    }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent ev) {
+        if (gameView != null && gameView.onWatchRotary(ev)) return true;
+        return super.onGenericMotionEvent(ev);
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        // Wear OS stem keys / D-pad center act as a flap
+        if (keyCode == KeyEvent.KEYCODE_STEM_1 || keyCode == KeyEvent.KEYCODE_STEM_2
+                || keyCode == KeyEvent.KEYCODE_STEM_3 || keyCode == KeyEvent.KEYCODE_STEM_PRIMARY
+                || keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER
+                || keyCode == KeyEvent.KEYCODE_SPACE) {
+            if (gameView != null && gameView.onWatchPrimaryKey()) return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 }
 
@@ -285,6 +307,30 @@ class GameView extends View implements Choreographer.FrameCallback {
     private boolean isScreenPressed = false;
     private float baseBirdX;
     private float drunkModePhase = 0f;
+
+    // --- WEAR OS SUPPORT ---
+    private boolean isWatch = false;
+    private boolean isRoundScreen = false;
+    // Inscribed-square inset for round screens so UI doesn't fall off the corners.
+    // For a circle of diameter D, the inscribed square has side D/sqrt(2),
+    // so each side has a chord margin of D*(1 - 1/sqrt(2))/2 ~= 0.1464*D.
+    private static final float ROUND_SAFE_INSET_PERCENT = 0.146f;
+    private float watchSafeInsetX = 0f;
+    private float watchSafeInsetYTop = 0f;
+    private float watchSafeInsetYBottom = 0f;
+
+    // Rotary encoder ("digital crown" / rotating bezel) handling.
+    // Wear OS reports rotary as MotionEvent.AXIS_SCROLL on SOURCE_ROTARY_ENCODER.
+    // Galaxy/Wear classic bezels emit roughly ±1.0 per detent.
+    // Pixel Watch's crown emits much smaller, near-continuous deltas, so we
+    // accumulate and flap once per "synthetic tick" to mimic a physical detent.
+    private float rotaryAccumulator = 0f;
+    private long lastRotaryFlapMs = 0L;
+    private float scaledVerticalScrollFactor = 64f;
+    private static final float ROTARY_TICK_THRESHOLD = 1.0f;
+    // Minimum time between rotary-driven flaps so spinning fast can't
+    // generate dozens of jumps per frame.
+    private static final long MIN_ROTARY_FLAP_INTERVAL_MS = 80L;
     
     // Weather System
     private WeatherSystem weatherSystem;
@@ -335,6 +381,23 @@ class GameView extends View implements Choreographer.FrameCallback {
     private void init(Context context) {
         prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         highScore = prefs.getInt("highScore", 0);
+
+        // Detect Wear OS / round screen so we can scale UI safely.
+        Configuration cfg = context.getResources().getConfiguration();
+        isWatch = (cfg.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_WATCH;
+        try {
+            isRoundScreen = cfg.isScreenRound();
+        } catch (Throwable ignored) {
+            isRoundScreen = false;
+        }
+        // Make the view focusable so it receives generic motion (rotary) events.
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+        requestFocus();
+        try {
+            scaledVerticalScrollFactor = ViewConfiguration.get(context).getScaledVerticalScrollFactor();
+            if (scaledVerticalScrollFactor <= 0f) scaledVerticalScrollFactor = 64f;
+        } catch (Throwable ignored) { /* keep default */ }
 
         loadSettings();
 
@@ -512,12 +575,31 @@ class GameView extends View implements Choreographer.FrameCallback {
             return;
         }
 
-        if (!prefs.getBoolean(PREF_KEY_WARNING_SHOWN, false)) {
+        // On smartwatches the screen is intentionally square/round, so don't
+        // nag the user about aspect ratio. Auto-acknowledge it instead.
+        if (isWatch) {
+            if (!prefs.getBoolean(PREF_KEY_WARNING_SHOWN, false)) {
+                prefs.edit().putBoolean(PREF_KEY_WARNING_SHOWN, true).apply();
+            }
+        } else if (!prefs.getBoolean(PREF_KEY_WARNING_SHOWN, false)) {
             float aspectRatio = (float) screenHeight / screenWidth;
             final float minAspectRatioThreshold = 1.7f;
             if (aspectRatio < minAspectRatioThreshold) {
                 showAspectRatioWarning();
             }
+        }
+
+        // Compute a safe inset so UI (buttons, score, settings icon) stays inside
+        // the visible region of a round watch face.
+        if (isWatch && isRoundScreen) {
+            watchSafeInsetX = screenWidth * ROUND_SAFE_INSET_PERCENT;
+            watchSafeInsetYTop = screenHeight * ROUND_SAFE_INSET_PERCENT;
+            watchSafeInsetYBottom = screenHeight * ROUND_SAFE_INSET_PERCENT;
+        } else if (isWatch) {
+            // Square watch: still leave a small breathing margin.
+            watchSafeInsetX = screenWidth * 0.04f;
+            watchSafeInsetYTop = screenHeight * 0.04f;
+            watchSafeInsetYBottom = screenHeight * 0.04f;
         }
 
         scale = (float) getPlayableHeight() / unscaledBgDay.getHeight();
@@ -536,12 +618,17 @@ class GameView extends View implements Choreographer.FrameCallback {
         scaleAllBitmaps();
         groundHeight = groundBitmap.getHeight();
         Pipe.initHitboxDimensions(scale);
-        float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT;
+        float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT + watchSafeInsetX;
         float availableWidth = screenWidth - (2 * margin);
         if (scorePanelBitmap != null && scorePanelBitmap.getWidth() > availableWidth) {
             uiScaleCorrection = availableWidth / scorePanelBitmap.getWidth();
         } else {
             uiScaleCorrection = 1.0f;
+        }
+        // On a watch we want all the chrome (game-over panel, buttons) noticeably
+        // smaller so it doesn't dominate the ~400 px viewport.
+        if (isWatch) {
+            uiScaleCorrection = Math.min(uiScaleCorrection, 0.65f);
         }
 
         weatherSystem.init(screenWidth, screenHeight, scale);
@@ -1016,8 +1103,8 @@ class GameView extends View implements Choreographer.FrameCallback {
 
                     if (panelFinishedSlidingTime == 0) {
                         panelFinishedSlidingTime = System.currentTimeMillis();
-                        float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT;
-                        gameOverSettingsIconTargetY = systemBarTop + margin;
+                        float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT + watchSafeInsetX;
+                        gameOverSettingsIconTargetY = systemBarTop + margin + watchSafeInsetYTop;
                     }
                     if (!isGameOverIconAnimationDone && System.currentTimeMillis() - panelFinishedSlidingTime > GAMEOVER_ICON_SLIDE_DELAY_MS) {
                         if (gameOverSettingsIconY == -1) gameOverSettingsIconY = -settingsButtonBitmap.getHeight();
@@ -1459,7 +1546,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else if (gameState == GameState.WAITING) {
             drawCenteredBitmap(canvas, getReadyBitmap, -(int) (getPlayableHeight() * 0.15));
         } else if (gameState == GameState.PLAYING) {
-            drawScoreWithImages(canvas, score, screenWidth / 2, systemBarTop + (int) (getPlayableHeight() * 0.15));
+            int scoreY = isWatch
+                    ? (int) (systemBarTop + watchSafeInsetYTop + getPlayableHeight() * 0.05f)
+                    : systemBarTop + (int) (getPlayableHeight() * 0.15);
+            drawScoreWithImages(canvas, score, screenWidth / 2, scoreY);
         } else if (gameState == GameState.PANEL_SLIDING || gameState == GameState.GAME_OVER) {
             if (darkenPaint.getAlpha() > 0) {
                 canvas.drawRect(0, 0, screenWidth, screenHeight, darkenPaint);
@@ -1586,6 +1676,85 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         lastFlapTimeMillis = System.currentTimeMillis();
     }
+
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        if (onWatchRotary(event)) return true;
+        return super.onGenericMotionEvent(event);
+    }
+
+    // Called by MainActivity for rotary (crown / bezel) events on Wear OS.
+    // Each "tick" maps to a single flap. We accumulate small deltas so that
+    // high-resolution crowns (e.g. Pixel Watch) still produce one flap per
+    // physical detent rather than dozens.
+    public boolean onWatchRotary(MotionEvent ev) {
+        if (ev == null) return false;
+        if (ev.getAction() != MotionEvent.ACTION_SCROLL) return false;
+        if (!ev.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) return false;
+
+        float rawDelta = ev.getAxisValue(MotionEvent.AXIS_SCROLL);
+        // Normalize whether the delta is in detents (~±1) or pixels (~±tens).
+        // Pixel Watch reports deltas already scaled by the scroll factor, so
+        // detents/ticks are usually whole numbers; the crown reports small
+        // fractions. We divide by a fraction of the scaled-scroll-factor to
+        // convert pixel-style deltas into synthetic ticks.
+        float ticks;
+        float absDelta = Math.abs(rawDelta);
+        if (absDelta >= 1.0f) {
+            // Treat as detents directly.
+            ticks = rawDelta;
+        } else {
+            // Treat as continuous; scale to synthetic ticks (~12 ticks per full revolution).
+            ticks = rawDelta * (scaledVerticalScrollFactor / 24f);
+        }
+
+        rotaryAccumulator += Math.abs(ticks);
+
+        long now = System.currentTimeMillis();
+        boolean flapped = false;
+        // Each whole tick fires one flap, throttled by a min interval.
+        while (rotaryAccumulator >= ROTARY_TICK_THRESHOLD) {
+            rotaryAccumulator -= ROTARY_TICK_THRESHOLD;
+            if (now - lastRotaryFlapMs < MIN_ROTARY_FLAP_INTERVAL_MS) {
+                rotaryAccumulator = 0f;
+                break;
+            }
+            lastRotaryFlapMs = now;
+            handleWatchPrimaryAction();
+            flapped = true;
+        }
+        return flapped;
+    }
+
+    // Called when a physical Wear OS stem / DPAD center / Enter / Space is pressed.
+    public boolean onWatchPrimaryKey() {
+        handleWatchPrimaryAction();
+        return true;
+    }
+
+    private void handleWatchPrimaryAction() {
+        if (!isReady) return;
+        if (gameState == GameState.HOME) {
+            // Start the game when the user clicks the crown / stem.
+            gameState = GameState.TRANSITION_TO_WAITING;
+            isFadingOut = true;
+            playSound(soundSwooshing);
+        } else if (gameState == GameState.WAITING) {
+            gameState = GameState.PLAYING;
+            updateWeatherSounds();
+            flap();
+        } else if (gameState == GameState.PLAYING) {
+            // Every rotary tick is a flap, even in jetpack mode.
+            flap();
+        } else if (gameState == GameState.PANEL_SLIDING
+                && gameOverElementsY == gameOverElementsTargetY
+                && !isRestarting && displayedScore == score) {
+            // Tapping the crown on the game-over screen restarts the round.
+            isRestarting = true;
+            playSound(soundSwooshing);
+        }
+        invalidate();
+    }
     private void updateBirdRect() {
         Bitmap currentBirdBitmap = birdBitmaps[birdFrame];
         float baseHitboxWidth = currentBirdBitmap.getWidth() * (1.0f - 2.0f * BIRD_HITBOX_PADDING_X);
@@ -1631,14 +1800,24 @@ class GameView extends View implements Choreographer.FrameCallback {
 
 
     private void drawHomeScreen(Canvas canvas) {
-        float titleX = (screenWidth - titleBitmap.getWidth()) / 2f;
-        float titleY = getPlayableHeight() * 0.22f + systemBarTop;
-        canvas.drawBitmap(titleBitmap, titleX, titleY, pixelPaint);
+        // On watches the title can be too large for the inscribed square, so pre-scale it.
+        float titleScale = isWatch ? 0.7f : 1.0f;
+        float titleDrawW = titleBitmap.getWidth() * titleScale;
+        float titleDrawH = titleBitmap.getHeight() * titleScale;
+        float titleX = (screenWidth - titleDrawW) / 2f;
+        float titleY = (isWatch ? watchSafeInsetYTop + getPlayableHeight() * 0.10f
+                                : getPlayableHeight() * 0.22f) + systemBarTop;
+        if (isWatch) {
+            RectF titleDest = new RectF(titleX, titleY, titleX + titleDrawW, titleY + titleDrawH);
+            canvas.drawBitmap(titleBitmap, null, titleDest, pixelPaint);
+        } else {
+            canvas.drawBitmap(titleBitmap, titleX, titleY, pixelPaint);
+        }
 
-        float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT;
+        float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT + watchSafeInsetX;
         if (settingsButtonBitmap != null) {
             float settingsBtnX = screenWidth - settingsButtonBitmap.getWidth() - margin;
-            float settingsBtnY = systemBarTop + margin;
+            float settingsBtnY = systemBarTop + margin + watchSafeInsetYTop * 0.0f;
             
             settingsButtonRect.set((int) settingsBtnX, (int) settingsBtnY, 
                 (int) (settingsBtnX + settingsButtonBitmap.getWidth()), 
@@ -1671,6 +1850,11 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         float scaleCorrection = 1.0f;
         if (totalIdealWidth > availableWidth) scaleCorrection = availableWidth / totalIdealWidth;
+        // On a watch the buttons should be much smaller so both fit
+        // inside the round/square viewport and remain easy to tap.
+        if (isWatch) {
+            scaleCorrection = Math.min(scaleCorrection, 0.65f);
+        }
 
         float newPlayWidth = originalPlayWidth * scaleCorrection;
         float newPlayHeight = playButtonBitmap.getHeight() * scaleCorrection;
@@ -1680,7 +1864,9 @@ class GameView extends View implements Choreographer.FrameCallback {
         float totalNewWidth = newPlayWidth + newScoreWidth + newGap;
         float playBtnX = (screenWidth - totalNewWidth) / 2f;
         float scoreBtnX = playBtnX + newPlayWidth + newGap;
-        float buttonsY = titleY + titleBitmap.getHeight() + getPlayableHeight() * 0.18f;
+        float buttonsY = isWatch
+                ? titleY + titleDrawH + getPlayableHeight() * 0.06f
+                : titleY + titleBitmap.getHeight() + getPlayableHeight() * 0.18f;
         playButtonRect.set((int) playBtnX, (int) buttonsY, (int) (playBtnX + newPlayWidth), (int) (buttonsY + newPlayHeight));
         scoreButtonRect.set((int) scoreBtnX, (int) buttonsY, (int) (scoreBtnX + newScoreWidth), (int) (buttonsY + newScoreHeight));
 
@@ -1692,10 +1878,14 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         canvas.drawBitmap(playButtonBitmap, null, playButtonDestRect, pixelPaint);
         canvas.drawBitmap(scoreButtonBitmap, null, scoreButtonDestRect, pixelPaint);
-        float copyrightX = (screenWidth - copyrightBitmap.getWidth()) / 2f;
-        float groundLineY = screenHeight - systemBarBottom - groundHeight;
-        float copyrightY = groundLineY + (groundHeight - copyrightBitmap.getHeight()) / 2f;
-        canvas.drawBitmap(copyrightBitmap, copyrightX, copyrightY, pixelPaint);
+        // On round watch screens the copyright text falls off the bottom corners.
+        // We don't draw the copyright on watches to keep the home screen clean.
+        if (!isWatch) {
+            float copyrightX = (screenWidth - copyrightBitmap.getWidth()) / 2f;
+            float groundLineY = screenHeight - systemBarBottom - groundHeight;
+            float copyrightY = groundLineY + (groundHeight - copyrightBitmap.getHeight()) / 2f;
+            canvas.drawBitmap(copyrightBitmap, copyrightX, copyrightY, pixelPaint);
+        }
     }
 
     private void drawGameOverScreen(Canvas canvas) {
@@ -1778,7 +1968,7 @@ class GameView extends View implements Choreographer.FrameCallback {
             }
 
             if (gameOverSettingsIconY != -1 && settingsButtonBitmap != null) {
-                float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT;
+                float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT + watchSafeInsetX;
                 float settingsBtnX = screenWidth - settingsButtonBitmap.getWidth() - margin;
                 float settingsBtnY = gameOverSettingsIconY;
                 settingsButtonRect.set((int) settingsBtnX, (int) settingsBtnY, (int) (settingsBtnX + settingsButtonBitmap.getWidth()), (int) (settingsBtnY + settingsButtonBitmap.getHeight()));

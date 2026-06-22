@@ -1,81 +1,108 @@
-# Flappy Bird 64-bit
+# Flappy Bird for Wear OS
+
+> AI‑assisted fork of the open‑source [Flappy Bird 64‑bit](https://github.com/FlappyRecreator/Flappy-Bird-64-bit) Android recreation, re‑targeted for **Wear OS smartwatches** (~400x400 round and square screens).
 
 <p align="center">
   <img src="https://github.com/user-attachments/assets/fd685be8-0166-4b06-a90b-afc2388b7258" alt="Flappy Bird Screenshot" width="295">
 </p>
 
-### A Faithful Recreation for Modern Android Devices
+---
 
-This project is an open-source, 64-bit Android Java recreation of the original **Flappy Bird** game, designed to run seamlessly on modern Android devices. It strives to be a pixel-perfect and behaviorally accurate replica of the beloved and notoriously challenging game, offering an authentic experience for both nostalgic fans and new players alike.
+## 🤖 Honest disclosure
 
-The motivation behind this project is a deep appreciation for the original game and a desire to preserve it for future generations. This is a non-commercial, educational, and entertainment-driven initiative. Please don't steal the code, if you want to help, contribute to this project. Contributions will help keep this project alive! I strive (and hopefully with help from other people) to make this the absolute best Flappy Bird game for Android, keeping the original feel intact, while also incorporating enhancements.
+This repository is a **fork** of an existing open‑source Flappy Bird recreation. The changes that adapt it to Wear OS — rotary‑crown input, round‑screen safe insets, watch‑friendly settings, the build wiring and the GitHub Actions release pipeline — were **written with the help of an AI coding assistant**. The original gameplay code, art and audio belong to the upstream project; the watch port and modifications were authored with AI assistance and reviewed/curated by a human.
 
-_Note: This recreation was based off of V1.3 of the original Flappy Bird._
+Nothing in the binary phones home, scrapes you, or behaves differently because of how it was written. The whole source tree is here for inspection.
 
 ---
 
-## ❗ General Disclaimer
+## ⌚ Designed for smartwatches
 
-This app is completely safe and contains **no malicious code whatsoever**. The entire source code is available for inspection, ensuring full transparency. Although **VirusTotal** or similar scanners may occasionally flag indie projects with **false positives**, the most recent scan of this APK showed **zero detections** across all engines. Rest assured—this build is clean and secure. We encourage anyone with doubts to review the codebase or run their own scans to verify. _If there happens to be a virus/malicious content, I didn't put it in there lol._
+This build is purpose‑built for Wear OS watches. Specifically:
 
----
-
-## ❗ Legal Disclaimer
-
-This project is a **fan-made** recreation and is **not affiliated with**, **endorsed by**, or **connected to** the original creator of *Flappy Bird*, **Dong Nguyen**, or his studio, **.GEARS**.
-
-All original assets—including the name *Flappy Bird*, character design, and sound effects—are the property of their respective owners.
-
-This recreation:
-- Is provided **free of charge**
-- Is **not intended for commercial use**
-- **Does not** generate any revenue
-
-It has been developed with great respect for the original work and its creator. The primary goal is to **preserve and celebrate** this classic title by making it playable on modern hardware.
-
-We believe this project qualifies as **fair use** under the category of a **non-commercial, transformative work of commentary and preservation**.  
-If you are a copyright holder and feel that this project infringes upon your rights, please reach out and we will take the necessary action.
+- **`uses-feature android:hardware.type.watch`** — marks the APK as a Wear OS app so it surfaces properly in the watch launcher.
+- **`com.google.android.wearable.standalone = true`** — runs without a paired phone.
+- **Rotary input → flap.** Every tick of the rotating bezel / digital crown makes the bird jump. High‑resolution crowns (e.g. **Pixel Watch / Pixel Watch 4**) emit small continuous deltas instead of detents, so the game accumulates the deltas and synthesises "fake ticks" so a small turn = a single flap, not dozens. Spamming the crown is also rate‑limited so the bird can't be teleported.
+- **Hardware buttons.** `STEM_1/2/3`, `STEM_PRIMARY`, `DPAD_CENTER`, `ENTER` and `SPACE` all flap as well, so even watches with no crown work.
+- **Round‑screen aware UI.** Title, play/score buttons, the settings icon, score counter and the game‑over panel are inset inside the circle's inscribed square, scaled down, and the bottom copyright strip (which doesn't fit on a round face) is hidden. The "aspect ratio" warning is suppressed on watches.
+- **Settings menu re‑tuned for the wrist.** The existing scroll view gains:
+  - Rotary‑encoder scrolling with a haptic tick on every event.
+  - A safe‑area top/bottom padding so the first and last rows are reachable on a round screen.
+  - Larger minimum touch targets for switches, buttons and number fields.
+  - The phone‑only "Live Preview" card is hidden to save vertical space.
+- **Standalone, no phone required.** No internet, no companion app, no Play Services dependency.
 
 ---
 
-## 🌟 Features
+## 📲 Installation (sideload)
 
-- **Authentic Gameplay**: Experience the original, unforgiving "tap-to-flap" mechanic that made the game a global hit.
-- **Pixel-Perfect Graphics**: Carefully recreated visuals that mirror the 8-bit aesthetic of the original.
-- **Accurate Physics**: Bird motion, gravity, and collision behavior match the original gameplay precisely.
-- **64-Bit Compatibility**: Optimized for modern Android hardware to ensure smooth, lag-free performance.
-- **Custom Settings**: Additional options added for enhanced personal customization, allowing players to tailor gameplay to their preferences.
-- **No Ads, No In-App Purchases**: A pure, distraction-free gaming experience.
-- **Open Source**: Full source code available to explore, modify, and contribute to.
+This is distributed as a **GitHub Release APK** rather than via the Play Store — it's a fan project, the watch APK is unlisted, and sideloading is the appropriate way to ship it. See the [Releases](../../releases) page for prebuilt artifacts.
 
----
+To install on a Wear OS watch:
 
-## 📲 Installation
+1. Enable **ADB debugging** on the watch:
+   _Settings → Developer options → ADB debugging_, then either:
+   - **Debug over Wi‑Fi** (recommended on modern watches with no USB), or
+   - Use the charging dock + a vendor ADB cable.
+2. Pair / connect ADB:
+   ```bash
+   adb connect <watch-ip>:<port>
+   adb pair    <watch-ip>:<pair-port>   # if prompted
+   ```
+3. Install the APK:
+   ```bash
+   adb -s <watch-serial> install FlappyBird-WearOS-release.apk
+   ```
+4. Launch it from the watch's app list.
 
-To install the game on your Android device:
-
-1. Enable **"Install from unknown sources"** in your device’s security settings.
-2. Download the latest `.apk` file from the Releases section of this GitHub repository (for the most up-to-date version), or from the **[Mediafire location](https://www.mediafire.com/folder/at8q4prpl59m6/Flappy+Bird+64-bit+Recreation)**, which also includes older versions + the latest release.
-3. Locate and open the downloaded `.apk` file, then follow the on-screen instructions to install the game.
-   
----
-
-## 👨‍💻 How to Contribute
-
-We welcome contributions to help improve this recreation and ensure its accuracy. To contribute:
-
-1. Fork the repository.
-2. Create a new branch.
-3. Make your changes and commit them with clear, descriptive messages along with screenshots and video recordings.
-4. Push your changes to your fork.
-5. Open a pull request describing your updates.
-6. Explain how to push the changes to `main` properly as the developer isn't familiar with GitHub yet!
+> If you also have a phone with a paired watch you can use the "Install on watch" option in the standard Wear OS developer flow.
 
 ---
 
-## 🙏 Credits & Acknowledgements
+## 🛠 Building from source
+
+Requires Android SDK 35 and JDK 17.
+
+```bash
+./gradlew :app:assembleDebug      # debug APK
+./gradlew :app:assembleRelease    # release APK (signed with the debug key for sideloading)
+```
+
+The CI workflow in `.github/workflows/build-wear-apk.yml` produces both APKs on every push and **publishes them to a GitHub Release** whenever a tag `v*` is pushed.
+
+---
+
+## 🎮 Controls (cheat sheet)
+
+| Action | Watch input |
+|---|---|
+| Flap | Rotary crown tick · bezel detent · `STEM_*` button · `DPAD_CENTER` · `ENTER` · `SPACE` · tap screen |
+| Start round | Crown tick / tap |
+| Restart after death | Crown tick / tap on the Play button |
+| Open settings | Tap gear icon (top‑right) |
+| Scroll settings | Rotary crown / bezel · finger drag |
+
+---
+
+## ❗ Legal disclaimer
+
+This project is a **fan‑made** recreation and is **not affiliated with**, **endorsed by**, or **connected to** the original creator of *Flappy Bird*, **Dong Nguyen**, or his studio, **.GEARS**.
+
+All original assets — including the name *Flappy Bird*, character design, and sound effects — are the property of their respective owners. This recreation is:
+
+- Provided **free of charge**.
+- **Not intended for commercial use**.
+- **Does not** generate any revenue.
+
+It has been developed with great respect for the original work and its creator. The primary goal is to **preserve and celebrate** this classic title by making it playable on modern hardware — and now, smartwatches.
+
+If you are a copyright holder and feel that this project infringes upon your rights, please reach out and the relevant content will be taken down.
+
+---
+
+## 🙏 Credits & acknowledgements
 
 - **Dong Nguyen (.GEARS)** – for creating the original Flappy Bird and inspiring this project.
+- The upstream **Flappy Bird 64‑bit recreation** authors — all gameplay/physics/art code originated there.
+- **Cursor / AI coding assistant** — used to author the Wear OS port (rotary input, round‑screen layout, settings re‑tuning, CI release pipeline).
 - **Android Studio, Sketchware Pro, Google** – for providing the tools, libraries, and documentation that made this possible.
-
----
