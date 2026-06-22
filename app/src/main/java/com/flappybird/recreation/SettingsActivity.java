@@ -25,12 +25,14 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -41,6 +43,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.RelativeLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -52,6 +55,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.view.WindowInsetsCompat;
 
+import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.materialswitch.MaterialSwitch;
 
@@ -231,9 +235,8 @@ public class SettingsActivity extends AppCompatActivity {
 
     /**
      * Apply Wear OS friendliness on top of the existing phone-style layout:
-     *  - Round-screen safe insets so the first/last items aren't clipped at the
-     *    top/bottom of a circular screen.
-     *  - Larger touch targets / scaled padding.
+     *  - Compact typography and padding so controls fit a ~400 px viewport.
+     *  - Round-screen safe insets so the first/last items aren't clipped.
      *  - Rotary encoder ("digital crown" / bezel) -> scroll.
      *  - Hide the live preview (a phone-only luxury that wastes vertical space).
      */
@@ -256,27 +259,41 @@ public class SettingsActivity extends AppCompatActivity {
             previewView = null;
         }
 
-        // Compact title for the header so it doesn't get clipped on round watches.
         if (settingsTitle != null) {
-            settingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+            settingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
             settingsTitle.setText("Settings");
+            if (backButton != null && header instanceof RelativeLayout) {
+                RelativeLayout.LayoutParams titleLp =
+                        (RelativeLayout.LayoutParams) settingsTitle.getLayoutParams();
+                titleLp.removeRule(RelativeLayout.CENTER_IN_PARENT);
+                titleLp.addRule(RelativeLayout.END_OF, R.id.button_back);
+                titleLp.addRule(RelativeLayout.ALIGN_PARENT_END);
+                titleLp.addRule(RelativeLayout.CENTER_VERTICAL);
+                titleLp.width = RelativeLayout.LayoutParams.MATCH_PARENT;
+                settingsTitle.setLayoutParams(titleLp);
+                settingsTitle.setGravity(Gravity.CENTER);
+            }
         }
         if (backButton != null) {
-            backButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-            backButton.setMinHeight(dp(52));
+            backButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            backButton.setMinHeight(dp(36));
+            backButton.setPadding(dp(4), dp(4), dp(8), dp(4));
         }
         if (header != null) {
-            header.setPadding(dp(8), dp(8), dp(8), dp(8));
+            header.setPadding(dp(6), dp(6), dp(6), dp(6));
+        }
+        if (settingsContent != null) {
+            settingsContent.setPadding(dp(8), dp(4), dp(8), dp(4));
         }
 
         // Add round-screen safe padding so the first/last list rows are reachable
         // inside the inscribed square of a circular Wear OS display.
         if (scrollView != null) {
             int safe = isRoundScreen()
-                    ? (int) (getResources().getDisplayMetrics().widthPixels * 0.18f)
-                    : dp(16);
+                    ? (int) (getResources().getDisplayMetrics().widthPixels * 0.146f)
+                    : dp(12);
             scrollView.setClipToPadding(false);
-            scrollView.setPadding(dp(4), safe, dp(4), safe);
+            scrollView.setPadding(dp(2), safe, dp(2), safe);
             // The whole scroller is the rotary target.
             scrollView.setFocusable(true);
             scrollView.setFocusableInTouchMode(true);
@@ -291,7 +308,7 @@ public class SettingsActivity extends AppCompatActivity {
                     int dy;
                     if (Math.abs(delta) >= 1.0f) {
                         // Detent-based bezel: each tick = one modest scroll step.
-                        dy = Math.round(delta * dp(36));
+                        dy = Math.round(delta * dp(28));
                     } else {
                         // Continuous high-res crown: dampen so scrolling isn't jumpy.
                         dy = Math.round(delta * scrollFactor * 0.75f);
@@ -304,34 +321,140 @@ public class SettingsActivity extends AppCompatActivity {
             });
         }
 
-        // Bump touch-target sizing on every Switch and Button so they're easy
-        // to hit on a 400 px wide screen.
         if (settingsContent instanceof ViewGroup) {
-            enlargeWatchTouchTargets((ViewGroup) settingsContent);
+            shrinkWatchUi((ViewGroup) settingsContent);
         }
     }
 
-    private void enlargeWatchTouchTargets(ViewGroup root) {
-        int minH = dp(52);
+    private void shrinkWatchUi(ViewGroup root) {
         for (int i = 0; i < root.getChildCount(); i++) {
             View child = root.getChildAt(i);
-            if (child instanceof Button) {
-                child.setMinimumHeight(minH);
-                ((Button) child).setMinHeight(minH);
-                ((Button) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            } else if (child instanceof EditText) {
-                child.setMinimumHeight(minH);
-                ((EditText) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            } else if (child instanceof RadioButton) {
-                child.setMinimumHeight(minH);
-                ((RadioButton) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            } else if (child instanceof CompoundButton) {
-                child.setMinimumHeight(minH);
-                if (child instanceof TextView) {
-                    ((TextView) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            if (child instanceof MaterialCardView) {
+                MaterialCardView card = (MaterialCardView) child;
+                card.setContentPadding(dp(10), dp(10), dp(10), dp(10));
+                card.setRadius(dp(12));
+                ViewGroup.MarginLayoutParams cardLp =
+                        (ViewGroup.MarginLayoutParams) card.getLayoutParams();
+                if (cardLp != null) {
+                    cardLp.bottomMargin = dp(10);
+                    card.setLayoutParams(cardLp);
                 }
+                shrinkWatchUi(card);
+            } else if (child instanceof RelativeLayout) {
+                fixSwitchRowLayout((RelativeLayout) child);
+            } else if (child instanceof TextView && !(child instanceof CompoundButton)) {
+                TextView tv = (TextView) child;
+                float currentSp = tv.getTextSize() / getResources().getDisplayMetrics().scaledDensity;
+                if (currentSp >= 18f) {
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                } else if (currentSp >= 14f) {
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                } else {
+                    tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                }
+            } else if (child instanceof Button) {
+                Button btn = (Button) child;
+                btn.setMinHeight(dp(34));
+                btn.setMinimumHeight(dp(34));
+                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                btn.setSingleLine(true);
+                btn.setAllCaps(false);
+                btn.setPadding(dp(6), dp(4), dp(6), dp(4));
+            } else if (child instanceof EditText) {
+                EditText et = (EditText) child;
+                et.setMinHeight(dp(32));
+                et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                ViewGroup.LayoutParams lp = et.getLayoutParams();
+                if (lp.width > 0) {
+                    lp.width = dp(72);
+                }
+            } else if (child instanceof RadioButton) {
+                RadioButton rb = (RadioButton) child;
+                rb.setMinHeight(dp(32));
+                rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                ViewGroup.LayoutParams lp = rb.getLayoutParams();
+                if (lp != null && lp.width > 0) {
+                    lp.width = dp(64);
+                }
+            } else if (child instanceof CompoundButton) {
+                child.setMinimumHeight(dp(32));
+                if (child instanceof TextView) {
+                    ((TextView) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                }
+            } else if (child instanceof LinearLayout) {
+                LinearLayout row = (LinearLayout) child;
+                if (row.getOrientation() == LinearLayout.HORIZONTAL) {
+                    compactHorizontalButtonRow(row);
+                }
+                shrinkWatchUi(row);
             } else if (child instanceof ViewGroup) {
-                enlargeWatchTouchTargets((ViewGroup) child);
+                shrinkWatchUi((ViewGroup) child);
+            }
+        }
+    }
+
+    private void fixSwitchRowLayout(RelativeLayout row) {
+        TextView label = null;
+        View switchView = null;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child instanceof TextView && !(child instanceof CompoundButton)) {
+                label = (TextView) child;
+            } else if (child instanceof CompoundButton) {
+                switchView = child;
+            }
+        }
+        if (label == null || switchView == null) return;
+
+        int switchId = switchView.getId();
+        if (switchId == View.NO_ID) {
+            switchId = View.generateViewId();
+            switchView.setId(switchId);
+        }
+
+        RelativeLayout.LayoutParams labelLp = (RelativeLayout.LayoutParams) label.getLayoutParams();
+        labelLp.width = RelativeLayout.LayoutParams.MATCH_PARENT;
+        labelLp.addRule(RelativeLayout.ALIGN_PARENT_START);
+        labelLp.addRule(RelativeLayout.START_OF, switchId);
+        labelLp.addRule(RelativeLayout.CENTER_VERTICAL);
+        label.setLayoutParams(labelLp);
+        label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+
+        RelativeLayout.LayoutParams switchLp = (RelativeLayout.LayoutParams) switchView.getLayoutParams();
+        switchLp.addRule(RelativeLayout.ALIGN_PARENT_END);
+        switchLp.addRule(RelativeLayout.CENTER_VERTICAL);
+        switchView.setLayoutParams(switchLp);
+        switchView.setMinimumHeight(dp(32));
+    }
+
+    private void compactHorizontalButtonRow(LinearLayout row) {
+        int buttonCount = 0;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            if (row.getChildAt(i) instanceof Button) buttonCount++;
+        }
+        if (buttonCount < 2) return;
+
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View rowChild = row.getChildAt(i);
+            if (rowChild instanceof Button) {
+                Button btn = (Button) rowChild;
+                btn.setMinHeight(dp(30));
+                btn.setMinimumHeight(dp(30));
+                btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+                btn.setPadding(dp(4), dp(2), dp(4), dp(2));
+                btn.setSingleLine(true);
+                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) btn.getLayoutParams();
+                if (mlp != null) {
+                    mlp.setMarginEnd(dp(2));
+                    btn.setLayoutParams(mlp);
+                }
+            } else if (rowChild instanceof TextView) {
+                TextView tv = (TextView) rowChild;
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                tv.setMaxLines(1);
+                tv.setEllipsize(TextUtils.TruncateAt.END);
             }
         }
     }
@@ -341,10 +464,19 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void showDisclaimerDialog() {
-        new MaterialAlertDialogBuilder(this)
-                .setTitle("Settings Disclaimer")
-                .setMessage("Adjusting settings can potentially make the game unstable. Proceed with caution.")
-                .setPositiveButton("I Understand", (dialog, which) -> {
+        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this);
+        if (isWatch()) {
+            TextView message = new TextView(this);
+            message.setText("Adjusting settings can potentially make the game unstable. Proceed with caution.");
+            message.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            message.setPadding(dp(12), dp(6), dp(12), dp(2));
+            builder.setTitle("Settings");
+            builder.setView(message);
+        } else {
+            builder.setTitle("Settings Disclaimer");
+            builder.setMessage("Adjusting settings can potentially make the game unstable. Proceed with caution.");
+        }
+        builder.setPositiveButton("I Understand", (dialog, which) -> {
                     prefs.edit().putBoolean(PREF_SETTINGS_DISCLAIMER_SHOWN, true).apply();
                     dialog.dismiss();
                 })

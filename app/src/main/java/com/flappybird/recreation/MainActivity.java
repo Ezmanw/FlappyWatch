@@ -203,7 +203,9 @@ class GameView extends View implements Choreographer.FrameCallback {
     private final float UI_MARGIN_HORIZONTAL_PERCENT = 0.025f;
     private final float HOME_BUTTON_GAP_PERCENT = 0.05f;
     private final float SETTINGS_BUTTON_SCALE_MULTIPLIER = 1.15f;
-    private static final float WATCH_UI_SCALE_CAP = 0.9f;
+    // Home-screen chrome on watches should fill more of the viewport.
+    private static final float WATCH_HOME_UI_BOOST = 1.45f;
+    private static final float WATCH_UI_SCALE_CAP = 0.85f;
     private static final float WATCH_TOUCH_TARGET_PADDING_DP = 16f;
     private final float PIPE_GAP_BIRD_HEIGHT_MULTIPLIER = 2.2f;
     private final float SCORE_PANEL_NUMBER_SCALE_MULTIPLIER = 0.6f;
@@ -1519,7 +1521,12 @@ class GameView extends View implements Choreographer.FrameCallback {
         birdMatrix.reset();
         birdMatrix.postTranslate(-currentBirdBitmap.getWidth() / 2f, -currentBirdBitmap.getHeight() / 2f);
         birdMatrix.postRotate(birdRotation);
-        birdMatrix.postScale(settingBirdSize, settingBirdSize, 0, 0);
+        float birdDrawScale = settingBirdSize;
+        if (isWatch && (gameState == GameState.HOME || gameState == GameState.TRANSITION_TO_WAITING
+                || gameState == GameState.WAITING)) {
+            birdDrawScale *= WATCH_HOME_UI_BOOST;
+        }
+        birdMatrix.postScale(birdDrawScale, birdDrawScale, 0, 0);
         birdMatrix.postTranslate(birdX, birdY);
         canvas.drawBitmap(currentBirdBitmap, birdMatrix, birdPaint);
         birdPaint.setAlpha(255);
@@ -1818,12 +1825,11 @@ class GameView extends View implements Choreographer.FrameCallback {
 
 
     private void drawHomeScreen(Canvas canvas) {
-        // On watches the title can be too large for the inscribed square, so pre-scale it.
-        float titleScale = isWatch ? 0.7f : 1.0f;
-        float titleDrawW = titleBitmap.getWidth() * titleScale;
-        float titleDrawH = titleBitmap.getHeight() * titleScale;
+        float homeBoost = isWatch ? WATCH_HOME_UI_BOOST : 1.0f;
+        float titleDrawW = titleBitmap.getWidth() * homeBoost;
+        float titleDrawH = titleBitmap.getHeight() * homeBoost;
         float titleX = (screenWidth - titleDrawW) / 2f;
-        float titleY = (isWatch ? watchSafeInsetYTop + getPlayableHeight() * 0.10f
+        float titleY = (isWatch ? watchSafeInsetYTop + getPlayableHeight() * 0.06f
                                 : getPlayableHeight() * 0.22f) + systemBarTop;
         if (isWatch) {
             RectF titleDest = new RectF(titleX, titleY, titleX + titleDrawW, titleY + titleDrawH);
@@ -1835,7 +1841,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT + watchSafeInsetX;
         if (settingsButtonBitmap != null) {
             float settingsBtnX = screenWidth - settingsButtonBitmap.getWidth() - margin;
-            float settingsBtnY = systemBarTop + margin + watchSafeInsetYTop * 0.0f;
+            float settingsBtnY = systemBarTop + margin + watchSafeInsetYTop;
             
             settingsButtonRect.set((int) settingsBtnX, (int) settingsBtnY, 
                 (int) (settingsBtnX + settingsButtonBitmap.getWidth()), 
@@ -1866,13 +1872,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         float originalGap = screenWidth * HOME_BUTTON_GAP_PERCENT;
         float totalIdealWidth = originalPlayWidth + originalScoreWidth + originalGap;
 
-        float scaleCorrection = 1.0f;
-        if (totalIdealWidth > availableWidth) scaleCorrection = availableWidth / totalIdealWidth;
-        // On a watch, keep home buttons large enough to tap while still fitting
-        // inside the round/square viewport.
-        if (isWatch) {
-            scaleCorrection = Math.min(scaleCorrection, WATCH_UI_SCALE_CAP);
-        }
+        float boostedIdealWidth = totalIdealWidth * homeBoost;
+        float scaleCorrection = boostedIdealWidth > availableWidth
+                ? availableWidth / boostedIdealWidth
+                : homeBoost;
 
         float newPlayWidth = originalPlayWidth * scaleCorrection;
         float newPlayHeight = playButtonBitmap.getHeight() * scaleCorrection;
@@ -1883,7 +1886,7 @@ class GameView extends View implements Choreographer.FrameCallback {
         float playBtnX = (screenWidth - totalNewWidth) / 2f;
         float scoreBtnX = playBtnX + newPlayWidth + newGap;
         float buttonsY = isWatch
-                ? titleY + titleDrawH + getPlayableHeight() * 0.06f
+                ? titleY + titleDrawH + getPlayableHeight() * 0.04f
                 : titleY + titleBitmap.getHeight() + getPlayableHeight() * 0.18f;
         playButtonRect.set((int) playBtnX, (int) buttonsY, (int) (playBtnX + newPlayWidth), (int) (buttonsY + newPlayHeight));
         scoreButtonRect.set((int) scoreBtnX, (int) buttonsY, (int) (scoreBtnX + newScoreWidth), (int) (buttonsY + newScoreHeight));
@@ -2164,8 +2167,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         gameOverBitmap = scaleBitmap(unscaledTextGameOver); scorePanelBitmap = scaleBitmap(unscaledScorePanel);
         playButtonBitmap = scaleBitmap(unscaledButtonPlay);
         if (unscaledButtonSettings != null) {
-            int newW = (int) (unscaledButtonSettings.getWidth() * scale * SETTINGS_BUTTON_SCALE_MULTIPLIER);
-            int newH = (int) (unscaledButtonSettings.getHeight() * scale * SETTINGS_BUTTON_SCALE_MULTIPLIER);
+            float settingsIconScale = scale * SETTINGS_BUTTON_SCALE_MULTIPLIER;
+            if (isWatch) settingsIconScale *= WATCH_HOME_UI_BOOST;
+            int newW = (int) (unscaledButtonSettings.getWidth() * settingsIconScale);
+            int newH = (int) (unscaledButtonSettings.getHeight() * settingsIconScale);
             if (newW > 0 && newH > 0) settingsButtonBitmap = Bitmap.createScaledBitmap(unscaledButtonSettings, newW, newH, false);
         }
     }
