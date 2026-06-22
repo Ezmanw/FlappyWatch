@@ -202,7 +202,9 @@ class GameView extends View implements Choreographer.FrameCallback {
     // UI Constants
     private final float UI_MARGIN_HORIZONTAL_PERCENT = 0.025f;
     private final float HOME_BUTTON_GAP_PERCENT = 0.05f;
-    private final float SETTINGS_BUTTON_SCALE_MULTIPLIER = 0.75f;
+    private final float SETTINGS_BUTTON_SCALE_MULTIPLIER = 1.15f;
+    private static final float WATCH_UI_SCALE_CAP = 0.9f;
+    private static final float WATCH_TOUCH_TARGET_PADDING_DP = 16f;
     private final float PIPE_GAP_BIRD_HEIGHT_MULTIPLIER = 2.2f;
     private final float SCORE_PANEL_NUMBER_SCALE_MULTIPLIER = 0.6f;
     private final int SCORE_PANEL_CURRENT_SCORE_Y_OFFSET = 55;
@@ -327,10 +329,10 @@ class GameView extends View implements Choreographer.FrameCallback {
     private float rotaryAccumulator = 0f;
     private long lastRotaryFlapMs = 0L;
     private float scaledVerticalScrollFactor = 64f;
-    private static final float ROTARY_TICK_THRESHOLD = 1.0f;
+    private static final float ROTARY_TICK_THRESHOLD = 2.0f;
     // Minimum time between rotary-driven flaps so spinning fast can't
     // generate dozens of jumps per frame.
-    private static final long MIN_ROTARY_FLAP_INTERVAL_MS = 80L;
+    private static final long MIN_ROTARY_FLAP_INTERVAL_MS = 160L;
     
     // Weather System
     private WeatherSystem weatherSystem;
@@ -625,10 +627,10 @@ class GameView extends View implements Choreographer.FrameCallback {
         } else {
             uiScaleCorrection = 1.0f;
         }
-        // On a watch we want all the chrome (game-over panel, buttons) noticeably
-        // smaller so it doesn't dominate the ~400 px viewport.
+        // On a watch, cap game-over chrome so it fits the viewport but keep
+        // buttons large enough to tap comfortably.
         if (isWatch) {
-            uiScaleCorrection = Math.min(uiScaleCorrection, 0.65f);
+            uiScaleCorrection = Math.min(uiScaleCorrection, WATCH_UI_SCALE_CAP);
         }
 
         weatherSystem.init(screenWidth, screenHeight, scale);
@@ -1604,9 +1606,9 @@ class GameView extends View implements Choreographer.FrameCallback {
                 settingsButtonTargetScale = 1.0f;
                 
                 if (gameState == GameState.HOME) {
-                    if (playButtonRect.contains(touchX, touchY)) pressedButtonRect = playButtonRect;
-                    else if (scoreButtonRect.contains(touchX, touchY)) pressedButtonRect = scoreButtonRect;
-                    else if (settingsButtonRect.contains(touchX, touchY)) {
+                    if (rectContainsWithPadding(playButtonRect, touchX, touchY)) pressedButtonRect = playButtonRect;
+                    else if (rectContainsWithPadding(scoreButtonRect, touchX, touchY)) pressedButtonRect = scoreButtonRect;
+                    else if (rectContainsWithPadding(settingsButtonRect, touchX, touchY, true)) {
                         pressedButtonRect = settingsButtonRect;
                         settingsButtonTargetScale = 0.85f;
                     }
@@ -1617,10 +1619,10 @@ class GameView extends View implements Choreographer.FrameCallback {
                 } else if (gameState == GameState.PLAYING) {
                     if (!settingJetpackModeEnabled) flap();
                 } else if (gameState == GameState.PANEL_SLIDING && gameOverElementsY == gameOverElementsTargetY && !isRestarting) {
-                    if (displayedScore == score && playButtonRect.contains(touchX, touchY)) {
+                    if (displayedScore == score && rectContainsWithPadding(playButtonRect, touchX, touchY)) {
                         pressedButtonRect = playButtonRect;
                     }
-                    if (isGameOverIconAnimationDone && settingsButtonRect.contains(touchX, touchY)) {
+                    if (isGameOverIconAnimationDone && rectContainsWithPadding(settingsButtonRect, touchX, touchY, true)) {
                         pressedButtonRect = settingsButtonRect;
                         settingsButtonTargetScale = 0.85f;
                     }
@@ -1631,7 +1633,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 isScreenPressed = false;
                 settingsButtonTargetScale = 1.0f; 
                 
-                if (pressedButtonRect != null && pressedButtonRect.contains(touchX, touchY)) {
+                if (pressedButtonRect != null && rectContainsWithPadding(pressedButtonRect, touchX, touchY,
+                        pressedButtonRect == settingsButtonRect)) {
                     if (gameState == GameState.HOME) {
                         if (pressedButtonRect == playButtonRect) {
                             gameState = GameState.TRANSITION_TO_WAITING; isFadingOut = true; playSound(soundSwooshing);
@@ -1654,7 +1657,8 @@ class GameView extends View implements Choreographer.FrameCallback {
                 if (pressedButtonRect != null) { pressedButtonRect = null; invalidate(); }
                 break;
             case MotionEvent.ACTION_MOVE:
-                if (pressedButtonRect != null && !pressedButtonRect.contains(touchX, touchY)) { 
+                if (pressedButtonRect != null && !rectContainsWithPadding(pressedButtonRect, touchX, touchY,
+                        pressedButtonRect == settingsButtonRect)) { 
                     pressedButtonRect = null;
                     settingsButtonTargetScale = 1.0f;
                     invalidate(); 
@@ -1668,6 +1672,20 @@ class GameView extends View implements Choreographer.FrameCallback {
         }
         return true;
     }
+    private boolean rectContainsWithPadding(Rect rect, int x, int y) {
+        return rectContainsWithPadding(rect, x, y, false);
+    }
+
+    private boolean rectContainsWithPadding(Rect rect, int x, int y, boolean extraPadding) {
+        if (rect == null || rect.isEmpty()) return false;
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (WATCH_TOUCH_TARGET_PADDING_DP * density);
+        if (!isWatch) pad /= 2;
+        if (extraPadding) pad = (int) (pad * 1.5f);
+        return x >= rect.left - pad && x <= rect.right + pad
+                && y >= rect.top - pad && y <= rect.bottom + pad;
+    }
+
     private void flap() {
         birdVelocityY = FLAP_VELOCITY_PER_SEC;
         playSound(soundWing);
@@ -1701,11 +1719,11 @@ class GameView extends View implements Choreographer.FrameCallback {
         float ticks;
         float absDelta = Math.abs(rawDelta);
         if (absDelta >= 1.0f) {
-            // Treat as detents directly.
-            ticks = rawDelta;
+            // Detent bezels: require more than one detent per flap.
+            ticks = rawDelta * 0.55f;
         } else {
-            // Treat as continuous; scale to synthetic ticks (~12 ticks per full revolution).
-            ticks = rawDelta * (scaledVerticalScrollFactor / 24f);
+            // Continuous crowns: accumulate slowly so small turns don't spam flaps.
+            ticks = rawDelta * (scaledVerticalScrollFactor / 72f);
         }
 
         rotaryAccumulator += Math.abs(ticks);
@@ -1850,10 +1868,10 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         float scaleCorrection = 1.0f;
         if (totalIdealWidth > availableWidth) scaleCorrection = availableWidth / totalIdealWidth;
-        // On a watch the buttons should be much smaller so both fit
-        // inside the round/square viewport and remain easy to tap.
+        // On a watch, keep home buttons large enough to tap while still fitting
+        // inside the round/square viewport.
         if (isWatch) {
-            scaleCorrection = Math.min(scaleCorrection, 0.65f);
+            scaleCorrection = Math.min(scaleCorrection, WATCH_UI_SCALE_CAP);
         }
 
         float newPlayWidth = originalPlayWidth * scaleCorrection;

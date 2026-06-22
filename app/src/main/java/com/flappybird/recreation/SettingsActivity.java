@@ -202,8 +202,12 @@ public class SettingsActivity extends AppCompatActivity {
         setContentView(R.layout.settings);
 
         FrameLayout previewContainer = findViewById(R.id.live_preview_container);
-        previewView = new SettingsPreviewView(this);
-        previewContainer.addView(previewView);
+        if (!isWatch()) {
+            previewView = new SettingsPreviewView(this);
+            previewContainer.addView(previewView);
+        } else if (previewContainer != null) {
+            previewContainer.setVisibility(View.GONE);
+        }
 
         initViews();
         loadSettingsFromSource(prefs);
@@ -247,15 +251,19 @@ public class SettingsActivity extends AppCompatActivity {
         // Hide the live-preview area: it's just visual noise on a tiny screen.
         if (previewCard != null) previewCard.setVisibility(View.GONE);
         if (previewLabel != null) previewLabel.setVisibility(View.GONE);
+        if (previewView != null) {
+            previewView.pause();
+            previewView = null;
+        }
 
         // Compact title for the header so it doesn't get clipped on round watches.
         if (settingsTitle != null) {
-            settingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+            settingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
             settingsTitle.setText("Settings");
         }
         if (backButton != null) {
-            backButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-            backButton.setMinHeight(dp(44));
+            backButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            backButton.setMinHeight(dp(52));
         }
         if (header != null) {
             header.setPadding(dp(8), dp(8), dp(8), dp(8));
@@ -282,13 +290,11 @@ public class SettingsActivity extends AppCompatActivity {
                     float delta = -ev.getAxisValue(MotionEvent.AXIS_SCROLL);
                     int dy;
                     if (Math.abs(delta) >= 1.0f) {
-                        // Detent-based bezel: each tick = one card-height jog.
-                        dy = Math.round(delta * dp(48));
+                        // Detent-based bezel: each tick = one modest scroll step.
+                        dy = Math.round(delta * dp(36));
                     } else {
-                        // Continuous high-res crown (Pixel Watch). Convert pixels
-                        // proportionally and amplify slightly so a small turn
-                        // moves a useful amount.
-                        dy = Math.round(delta * scrollFactor * 1.5f);
+                        // Continuous high-res crown: dampen so scrolling isn't jumpy.
+                        dy = Math.round(delta * scrollFactor * 0.75f);
                     }
                     scrollView.scrollBy(0, dy);
                     v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -306,16 +312,24 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void enlargeWatchTouchTargets(ViewGroup root) {
-        int minH = dp(44);
+        int minH = dp(52);
         for (int i = 0; i < root.getChildCount(); i++) {
             View child = root.getChildAt(i);
             if (child instanceof Button) {
                 child.setMinimumHeight(minH);
                 ((Button) child).setMinHeight(minH);
+                ((Button) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             } else if (child instanceof EditText) {
                 child.setMinimumHeight(minH);
+                ((EditText) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            } else if (child instanceof RadioButton) {
+                child.setMinimumHeight(minH);
+                ((RadioButton) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
             } else if (child instanceof CompoundButton) {
                 child.setMinimumHeight(minH);
+                if (child instanceof TextView) {
+                    ((TextView) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+                }
             } else if (child instanceof ViewGroup) {
                 enlargeWatchTouchTargets((ViewGroup) child);
             }
@@ -890,7 +904,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private void updatePreview() {
-        if (previewView == null) return;
+        if (previewView == null || isWatch()) return;
         previewView.setBirdSize(parseFloat(birdSizeEditText, DEFAULT_BIRD_SIZE));
         previewView.setPipeGap(parseFloat(pipeGapEditText, DEFAULT_PIPE_GAP));
         previewView.setBirdColor(getBirdColorFromRadio());
@@ -917,7 +931,7 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (previewView != null) {
+        if (previewView != null && !isWatch()) {
             previewView.resume();
         }
     }
@@ -1090,7 +1104,9 @@ public class SettingsActivity extends AppCompatActivity {
                 e.printStackTrace();
             }
 
-            resume();
+            if (isReady) {
+                resume();
+            }
         }
 
         public void setBirdSize(float size) { this.birdSize = Math.max(0.1f, size); }
@@ -1118,6 +1134,10 @@ public class SettingsActivity extends AppCompatActivity {
         @Override
         public void doFrame(long frameTimeNanos) {
             if (!isRunning) return;
+            if (!isReady || pipeUpBitmap == null) {
+                isRunning = false;
+                return;
+            }
             if (lastFrameTimeNanos == 0) {
                 lastFrameTimeNanos = frameTimeNanos;
                 choreographer.postFrameCallback(this);
@@ -1368,11 +1388,10 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         public void resume() {
-            if (!isRunning) {
-                isRunning = true;
-                lastFrameTimeNanos = 0;
-                choreographer.postFrameCallback(this);
-            }
+            if (!isReady || isRunning) return;
+            isRunning = true;
+            lastFrameTimeNanos = 0;
+            choreographer.postFrameCallback(this);
         }
 
         public void pause() {
