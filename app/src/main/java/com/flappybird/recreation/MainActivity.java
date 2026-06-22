@@ -227,6 +227,8 @@ class GameView extends View implements Choreographer.FrameCallback {
     private float settingsButtonScale = 1.0f;
     private float settingsButtonTargetScale = 1.0f;
     private float pressOffsetY = 0;
+    private float homeBirdScaleMultiplier = 1.0f;
+    private static final float HOME_BIRD_SHRINK_AMOUNT = 0.18f;
     
     private boolean pipesAreMoving = false;
     private boolean pipesAreStopping = false;
@@ -974,15 +976,24 @@ class GameView extends View implements Choreographer.FrameCallback {
             case HOME:
                 baseBirdX = screenWidth / 2f;
                 birdX = baseBirdX;
-                birdY = (systemBarTop + (getPlayableHeight() - groundHeight) / 2f) + (float) (Math.sin(System.currentTimeMillis() / 200.0) * 6 * scale);
+                {
+                    float homeBirdYOffset = isWatch ? getPlayableHeight() * 0.06f : getPlayableHeight() * 0.12f;
+                    birdY = (systemBarTop + (getPlayableHeight() - groundHeight) / 2f) + homeBirdYOffset
+                            + (float) (Math.sin(System.currentTimeMillis() / 200.0) * 6 * scale);
+                }
                 if (settingUpsideDownEnabled) {
                     birdY += getPlayableHeight() * 0.18f;
                     birdY = screenHeight - birdY;
                 }
                 birdRotation = 0;
+                homeBirdScaleMultiplier = 1.0f;
                 break;
             case TRANSITION_TO_WAITING:
-                birdY = (systemBarTop + (getPlayableHeight() - groundHeight) / 2f) + (float) (Math.sin(System.currentTimeMillis() / 200.0) * 6 * scale);
+                {
+                    float homeBirdYOffset = isWatch ? getPlayableHeight() * 0.06f : getPlayableHeight() * 0.12f;
+                    birdY = (systemBarTop + (getPlayableHeight() - groundHeight) / 2f) + homeBirdYOffset
+                            + (float) (Math.sin(System.currentTimeMillis() / 200.0) * 6 * scale);
+                }
                 if (settingUpsideDownEnabled) birdY = screenHeight - birdY;
                 birdRotation = 0;
                 if (isFadingOut) {
@@ -993,12 +1004,14 @@ class GameView extends View implements Choreographer.FrameCallback {
                         baseBirdX = settingReversePipesEnabled ? screenWidth * 2 / 3f : screenWidth / 3f;
                         birdX = baseBirdX;
                     }
+                    homeBirdScaleMultiplier = 1.0f - (transitionAlpha / 255f) * HOME_BIRD_SHRINK_AMOUNT;
                 } else {
                     transitionAlpha -= TRANSITION_FADE_SPEED_PER_SEC * gameDeltaTime;
                     if (transitionAlpha <= 0) {
                         transitionAlpha = 0;
                         gameState = GameState.WAITING;
                     }
+                    homeBirdScaleMultiplier = 1.0f;
                 }
                 break;
             case WAITING:
@@ -1526,6 +1539,9 @@ class GameView extends View implements Choreographer.FrameCallback {
                 || gameState == GameState.WAITING)) {
             birdDrawScale *= WATCH_HOME_UI_BOOST;
         }
+        if (gameState == GameState.HOME || gameState == GameState.TRANSITION_TO_WAITING) {
+            birdDrawScale *= homeBirdScaleMultiplier;
+        }
         birdMatrix.postScale(birdDrawScale, birdDrawScale, 0, 0);
         birdMatrix.postTranslate(birdX, birdY);
         canvas.drawBitmap(currentBirdBitmap, birdMatrix, birdPaint);
@@ -1840,7 +1856,7 @@ class GameView extends View implements Choreographer.FrameCallback {
 
         float margin = screenWidth * UI_MARGIN_HORIZONTAL_PERCENT + watchSafeInsetX;
         if (settingsButtonBitmap != null) {
-            float settingsBtnX = screenWidth - settingsButtonBitmap.getWidth() - margin;
+            float settingsBtnX = margin + screenWidth * 0.02f;
             float settingsBtnY = systemBarTop + margin + watchSafeInsetYTop;
             
             settingsButtonRect.set((int) settingsBtnX, (int) settingsBtnY, 
@@ -1886,8 +1902,8 @@ class GameView extends View implements Choreographer.FrameCallback {
         float playBtnX = (screenWidth - totalNewWidth) / 2f;
         float scoreBtnX = playBtnX + newPlayWidth + newGap;
         float buttonsY = isWatch
-                ? titleY + titleDrawH + getPlayableHeight() * 0.04f
-                : titleY + titleBitmap.getHeight() + getPlayableHeight() * 0.18f;
+                ? titleY + titleDrawH + getPlayableHeight() * 0.10f
+                : titleY + titleBitmap.getHeight() + getPlayableHeight() * 0.30f;
         playButtonRect.set((int) playBtnX, (int) buttonsY, (int) (playBtnX + newPlayWidth), (int) (buttonsY + newPlayHeight));
         scoreButtonRect.set((int) scoreBtnX, (int) buttonsY, (int) (scoreBtnX + newScoreWidth), (int) (buttonsY + newScoreHeight));
 

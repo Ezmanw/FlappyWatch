@@ -32,7 +32,6 @@ import android.view.Choreographer;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.MotionEvent;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
@@ -92,7 +91,6 @@ public class SettingsActivity extends AppCompatActivity {
     public static final String PREF_NO_CLIP_ENABLED = "pref_no_clip_enabled";
     public static final String PREF_UPSIDE_DOWN_ENABLED = "pref_upside_down_enabled";
     public static final String PREF_REVERSE_PIPES_ENABLED = "pref_reverse_pipes_enabled";
-    public static final String PREF_SETTINGS_DISCLAIMER_SHOWN = "pref_settings_disclaimer_shown";
     public static final String PREF_HAPTIC_FEEDBACK_ENABLED = "pref_haptic_feedback_enabled";
     public static final String PREF_BIRD_TRAIL_ENABLED = "pref_bird_trail_enabled";
     public static final String PREF_GHOST_MODE_ENABLED = "pref_ghost_mode_enabled";
@@ -194,10 +192,6 @@ public class SettingsActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        if (!prefs.getBoolean(PREF_SETTINGS_DISCLAIMER_SHOWN, false)) {
-            showDisclaimerDialog();
-        }
-
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         WindowInsetsControllerCompat windowInsetsController = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         windowInsetsController.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
@@ -262,17 +256,6 @@ public class SettingsActivity extends AppCompatActivity {
         if (settingsTitle != null) {
             settingsTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
             settingsTitle.setText("Settings");
-            if (backButton != null && header instanceof RelativeLayout) {
-                RelativeLayout.LayoutParams titleLp =
-                        (RelativeLayout.LayoutParams) settingsTitle.getLayoutParams();
-                titleLp.removeRule(RelativeLayout.CENTER_IN_PARENT);
-                titleLp.addRule(RelativeLayout.END_OF, R.id.button_back);
-                titleLp.addRule(RelativeLayout.ALIGN_PARENT_END);
-                titleLp.addRule(RelativeLayout.CENTER_VERTICAL);
-                titleLp.width = RelativeLayout.LayoutParams.MATCH_PARENT;
-                settingsTitle.setLayoutParams(titleLp);
-                settingsTitle.setGravity(Gravity.CENTER);
-            }
         }
         if (backButton != null) {
             backButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
@@ -384,6 +367,7 @@ public class SettingsActivity extends AppCompatActivity {
             } else if (child instanceof LinearLayout) {
                 LinearLayout row = (LinearLayout) child;
                 if (row.getOrientation() == LinearLayout.HORIZONTAL) {
+                    fixLabelInputRowLayout(row);
                     compactHorizontalButtonRow(row);
                 }
                 shrinkWatchUi(row);
@@ -429,6 +413,34 @@ public class SettingsActivity extends AppCompatActivity {
         switchView.setMinimumHeight(dp(32));
     }
 
+    private void fixLabelInputRowLayout(LinearLayout row) {
+        TextView label = null;
+        EditText editText = null;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (child instanceof TextView && !(child instanceof CompoundButton)) {
+                label = (TextView) child;
+            } else if (child instanceof EditText) {
+                editText = (EditText) child;
+            }
+        }
+        if (label == null || editText == null) return;
+
+        row.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout.LayoutParams labelLp = (LinearLayout.LayoutParams) label.getLayoutParams();
+        labelLp.width = LinearLayout.LayoutParams.MATCH_PARENT;
+        labelLp.weight = 0f;
+        labelLp.bottomMargin = dp(4);
+        label.setLayoutParams(labelLp);
+        label.setMaxLines(2);
+
+        LinearLayout.LayoutParams editLp = (LinearLayout.LayoutParams) editText.getLayoutParams();
+        editLp.width = LinearLayout.LayoutParams.MATCH_PARENT;
+        editLp.weight = 0f;
+        editText.setLayoutParams(editLp);
+    }
+
     private void compactHorizontalButtonRow(LinearLayout row) {
         int buttonCount = 0;
         for (int i = 0; i < row.getChildCount(); i++) {
@@ -461,27 +473,6 @@ public class SettingsActivity extends AppCompatActivity {
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density);
-    }
-
-    private void showDisclaimerDialog() {
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(this);
-        if (isWatch()) {
-            TextView message = new TextView(this);
-            message.setText("Adjusting settings can potentially make the game unstable. Proceed with caution.");
-            message.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
-            message.setPadding(dp(12), dp(6), dp(12), dp(2));
-            builder.setTitle("Settings");
-            builder.setView(message);
-        } else {
-            builder.setTitle("Settings Disclaimer");
-            builder.setMessage("Adjusting settings can potentially make the game unstable. Proceed with caution.");
-        }
-        builder.setPositiveButton("I Understand", (dialog, which) -> {
-                    prefs.edit().putBoolean(PREF_SETTINGS_DISCLAIMER_SHOWN, true).apply();
-                    dialog.dismiss();
-                })
-                .setCancelable(false)
-                .show();
     }
 
     private void initViews() {
